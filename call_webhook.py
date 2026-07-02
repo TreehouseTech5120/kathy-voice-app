@@ -49,7 +49,7 @@ Message:
 """)
 
     try:
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as smtp:
+        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=10) as smtp:
             smtp.starttls()
             smtp.login(EMAIL_FROM, EMAIL_PASSWORD)
             smtp.send_message(msg)
@@ -131,11 +131,11 @@ def incoming_sms():
     print("SMS To:", to_number)
     print("SMS Body:", body)
 
-threading.Thread(
-    target=send_sms_email,
-    args=(from_number, to_number, body),
-    daemon=True
-).start()
+    threading.Thread(
+        target=send_sms_email,
+        args=(from_number, to_number, body),
+        daemon=True
+    ).start()
 
     xml = """<?xml version="1.0" encoding="UTF-8"?>
 <Response></Response>"""
