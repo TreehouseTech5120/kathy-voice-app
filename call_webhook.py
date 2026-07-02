@@ -22,7 +22,7 @@ SIGNALWIRE_PROJECT_ID = "547b4293-fd73-480e-809c-85af3ac21004"
 SIGNALWIRE_API_TOKEN = "PT726ab6df92adaa8abb79de7e9940748bb77adb0fdc225ecf"
 SIGNALWIRE_SPACE_URL = "myvoiceaid.signalwire.com"
 
-EMAIL_TO = "highvalleyai@gmail.com"
+EMAIL_TO = os.environ.get("EMAIL_TO", "highvalleyai@gmail.com")
 EMAIL_FROM = os.environ.get("EMAIL_FROM")
 EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD")
 SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
@@ -130,9 +130,7 @@ def incoming_sms():
     print("SMS To:", to_number)
     print("SMS Body:", body)
 
-    # Baby step: confirm SignalWire is reaching Railway first.
-    # Once confirmed, uncomment the line below and add EMAIL_FROM / EMAIL_PASSWORD in Railway.
-    # send_sms_email(from_number, to_number, body)
+    send_sms_email(from_number, to_number, body)
 
     xml = """<?xml version="1.0" encoding="UTF-8"?>
 <Response></Response>"""
