@@ -130,32 +130,15 @@ def incoming_sms():
     print("SMS To:", to_number)
     print("SMS Body:", body)
 
-    send_sms_email(from_number, to_number, body)
+    # Baby step: confirm SignalWire is reaching Railway first.
+    # Once confirmed, uncomment the line below and add EMAIL_FROM / EMAIL_PASSWORD in Railway.
+    # send_sms_email(from_number, to_number, body)
 
     xml = """<?xml version="1.0" encoding="UTF-8"?>
 <Response></Response>"""
 
     return Response(xml, mimetype="text/xml")
 
-@app.route("/incoming-sms", methods=["GET", "POST"])
-def incoming_sms():
-    print(">>> INCOMING SMS HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
-
-    from_number = request.values.get("From", "")
-    to_number = request.values.get("To", "")
-    body = request.values.get("Body", "")
-
-    print("SMS From:", from_number)
-    print("SMS To:", to_number)
-    print("SMS Body:", body)
-
-    xml = """<?xml version="1.0" encoding="UTF-8"?>
-<Response></Response>"""
-
-    return Response(xml, mimetype="text/xml")
 
 @app.route("/incoming-call", methods=["GET", "POST"])
 def incoming_call():
