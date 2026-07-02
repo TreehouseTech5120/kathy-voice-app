@@ -218,7 +218,9 @@ def incoming_call():
     <Dial>
         <Conference
             startConferenceOnEnter="true"
-            endConferenceOnExit="true">
+            endConferenceOnExit="true"
+            waitUrl=""
+            beep="false">
             {CONFERENCE_NAME}
         </Conference>
     </Dial>
@@ -239,7 +241,9 @@ def kathy_join_conference():
     <Dial>
         <Conference
             startConferenceOnEnter="true"
-            endConferenceOnExit="true">
+            endConferenceOnExit="true"
+            waitUrl=""
+            beep="false">
             {CONFERENCE_NAME}
         </Conference>
     </Dial>
