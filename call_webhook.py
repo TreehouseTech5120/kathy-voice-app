@@ -3,6 +3,7 @@ import json
 import os
 import requests
 import smtplib
+import threading
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -130,7 +131,11 @@ def incoming_sms():
     print("SMS To:", to_number)
     print("SMS Body:", body)
 
-    send_sms_email(from_number, to_number, body)
+threading.Thread(
+    target=send_sms_email,
+    args=(from_number, to_number, body),
+    daemon=True
+).start()
 
     xml = """<?xml version="1.0" encoding="UTF-8"?>
 <Response></Response>"""
