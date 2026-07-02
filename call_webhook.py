@@ -2,9 +2,7 @@ from flask import Flask, request, send_file, Response
 import json
 import os
 import requests
-import smtplib
 import threading
-from email.message import EmailMessage
 from pathlib import Path
 
 app = Flask(__name__)
@@ -23,42 +21,53 @@ SIGNALWIRE_PROJECT_ID = "547b4293-fd73-480e-809c-85af3ac21004"
 SIGNALWIRE_API_TOKEN = "PT726ab6df92adaa8abb79de7e9940748bb77adb0fdc225ecf"
 SIGNALWIRE_SPACE_URL = "myvoiceaid.signalwire.com"
 
+# Resend email settings
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
 EMAIL_TO = os.environ.get("EMAIL_TO", "highvalleyai@gmail.com")
-EMAIL_FROM = os.environ.get("EMAIL_FROM")
-EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD")
-SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
+EMAIL_FROM = os.environ.get("EMAIL_FROM", "onboarding@resend.dev")
 
 
 def send_sms_email(from_number, to_number, body):
-    if not EMAIL_FROM or not EMAIL_PASSWORD:
-        print("!!! Missing EMAIL_FROM or EMAIL_PASSWORD env vars")
+    if not RESEND_API_KEY:
+        print("!!! Missing RESEND_API_KEY env var")
         return False
 
-    msg = EmailMessage()
-    msg["Subject"] = "New text received on Kathy app number"
-    msg["From"] = EMAIL_FROM
-    msg["To"] = EMAIL_TO
-    msg.set_content(f"""Kathy's app number received a text.
+    payload = {
+        "from": f"Kathy SMS <{EMAIL_FROM}>",
+        "to": [EMAIL_TO],
+        "subject": "New text received on Kathy app number",
+        "text": f"""Kathy's app number received a text.
 
 From: {from_number}
 To: {to_number}
 
 Message:
 {body}
-""")
+"""
+    }
 
     try:
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=10) as smtp:
-            smtp.starttls()
-            smtp.login(EMAIL_FROM, EMAIL_PASSWORD)
-            smtp.send_message(msg)
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json=payload,
+            timeout=15
+        )
 
-        print(">>> SMS email sent")
+        print("Resend response:", response.status_code, response.text)
+
+        if response.status_code >= 400:
+            print("!!! Resend email failed")
+            return False
+
+        print(">>> SMS email sent via Resend")
         return True
 
     except Exception as e:
-        print("!!! SMS email failed:", str(e))
+        print("!!! Resend email exception:", str(e))
         return False
 
 
