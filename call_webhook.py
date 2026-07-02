@@ -84,6 +84,7 @@ def load_call_state():
         return {
             "in_call": False,
             "active_call_sid": None,
+            "kathy_call_sid": None,
             "caller_number": None,
             "status": "none"
         }
@@ -107,21 +108,26 @@ def call_kathy_into_conference():
         "StatusCallbackMethod": "POST"
     }
 
-    response = requests.post(
-        url,
-        data=payload,
-        auth=(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
-        timeout=15
-    )
-
-    print("SignalWire response:", response.status_code, response.text)
-
-    if response.status_code >= 400:
-        return None
-
     try:
-        return response.json().get("sid") or response.json().get("Sid")
-    except Exception:
+        response = requests.post(
+            url,
+            data=payload,
+            auth=(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
+            timeout=15
+        )
+
+        print("SignalWire response:", response.status_code, response.text)
+
+        if response.status_code >= 400:
+            return None
+
+        try:
+            return response.json().get("sid") or response.json().get("Sid")
+        except Exception:
+            return None
+
+    except Exception as e:
+        print("!!! SignalWire call Kathy exception:", str(e))
         return None
 
 
@@ -150,6 +156,29 @@ def incoming_sms():
 <Response></Response>"""
 
     return Response(xml, mimetype="text/xml")
+
+
+@app.route("/start-kathy-leg", methods=["GET", "POST"])
+def start_kathy_leg():
+    print(">>> START KATHY LEG HIT")
+    print("METHOD:", request.method)
+    print("ARGS:", dict(request.args))
+    print("FORM:", dict(request.form))
+
+    kathy_call_sid = call_kathy_into_conference()
+    current_state = load_call_state()
+
+    save_call_state({
+        **current_state,
+        "in_call": True,
+        "kathy_call_sid": kathy_call_sid,
+        "status": "conference"
+    })
+
+    if not kathy_call_sid:
+        return "Could not start Kathy leg", 500
+
+    return "OK", 200
 
 
 @app.route("/incoming-call", methods=["GET", "POST"])
@@ -267,21 +296,21 @@ def call_status():
     print("ARGS:", dict(request.args))
     print("FORM:", dict(request.form))
 
-    call_status = (
+    call_status_value = (
         request.values.get("CallStatus")
         or request.values.get("call_status")
         or request.values.get("callstatus")
         or request.values.get("DialCallStatus")
     )
 
-    if call_status in ["completed", "failed", "busy", "no-answer", "canceled"]:
+    if call_status_value in ["completed", "failed", "busy", "no-answer", "canceled"]:
         current_state = load_call_state()
         save_call_state({
             **current_state,
             "in_call": False,
             "active_call_sid": None,
             "kathy_call_sid": None,
-            "status": call_status
+            "status": call_status_value
         })
 
     return "OK", 200
@@ -290,11 +319,15 @@ def call_status():
 @app.route("/set-call-state", methods=["POST"])
 def set_call_state():
     print(">>> SET CALL STATE HIT")
+    print("FORM:", dict(request.form))
 
     call_sid = request.values.get("call_sid")
     caller_number = request.values.get("caller_number")
 
+    current_state = load_call_state()
+
     save_call_state({
+        **current_state,
         "in_call": True,
         "active_call_sid": call_sid,
         "caller_number": caller_number,
