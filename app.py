@@ -15,13 +15,13 @@ SIGNALWIRE_SPACE = "myvoiceaid"
 SIGNALWIRE_PROJECT_ID = "547b4293-fd73-480e-809c-85af3ac21004"
 SIGNALWIRE_API_TOKEN = "PT726ab6df92adaa8abb79de7e9940748bb77adb0fdc225ecf"
 SIGNALWIRE_FROM_NUMBER = "+13183468404"
-WEBHOOK_BASE_URL = "https://profound-vibrancy-production-48fe.up.railway.app"
 
 SIGNALWIRE_BASE_URL = (
     f"https://{SIGNALWIRE_SPACE}.signalwire.com/api/laml/2010-04-01/"
     f"Accounts/{SIGNALWIRE_PROJECT_ID}"
 )
 def check_for_active_webhook_call():
+    WEBHOOK_BASE_URL = "https://profound-vibrancy-production-48fe.up.railway.app"
 
     try:
         response = requests.get(f"{WEBHOOK_BASE_URL}/call-state", timeout=5)
@@ -33,11 +33,9 @@ def check_for_active_webhook_call():
 
         if data.get("in_call"):
             st.session_state.in_call = True
-            if data.get("active_call_sid"):
-                st.session_state.active_call_sid = data.get("active_call_sid")
+            st.session_state.active_call_sid = data.get("active_call_sid")
             st.session_state.current_contact = data.get("caller_number", "Unknown Caller")
             st.session_state.mode = "call"
-            st.session_state.call_status = data.get("status", "call")
 
     except Exception:
         return
@@ -77,8 +75,8 @@ if "current_contact" not in st.session_state:
 if "last_spoken" not in st.session_state:
     st.session_state.last_spoken = ""
 
-# Keep polling Railway so the app learns when Kathy answers and the other party joins.
-st_autorefresh(interval=5000, key="call_check")
+if not st.session_state.in_call:
+    st_autorefresh(interval=10000, key="call_check")
 
 contacts = {
     "Barbara": "+13184263882",
@@ -160,28 +158,34 @@ def speak_text(text):
     play_audio(audio_bytes)
 
 def start_signalwire_call(to_number):
+    url = f"{SIGNALWIRE_BASE_URL}/Calls.json"
+
+    payload = {
+        "From": SIGNALWIRE_FROM_NUMBER,
+        "To": to_number,
+        "Url": "https://profound-vibrancy-production-48fe.up.railway.app/kathy-join-conference"
+    }
+
     response = requests.post(
-        f"{WEBHOOK_BASE_URL}/start-outbound-call",
-        data={"to_number": to_number},
-        timeout=15
+        url,
+        data=payload,
+        auth=HTTPBasicAuth(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN)
     )
 
     if response.status_code not in [200, 201]:
-        st.error(f"Could not start outbound call: {response.status_code} {response.text}")
+        st.error(f"SignalWire call error: {response.status_code} {response.text}")
         return None
 
     data = response.json()
-    kathy_call_sid = data.get("kathy_call_sid")
+    call_sid = data.get("sid") or data.get("Sid") or data.get("call_sid") or data.get("id")
 
-    st.session_state.active_call_sid = ""
-    st.session_state.kathy_call_sid = kathy_call_sid or ""
-    st.session_state.in_call = True
-    st.session_state.current_contact = to_number
-    st.session_state.mode = "call"
-    st.session_state.call_status = "calling_kathy_first"
+    if call_sid:
+        st.session_state.active_call_sid = call_sid
+        st.session_state.in_call = True
+        st.session_state.current_contact = to_number
+        st.session_state.mode = "call"
 
-    return kathy_call_sid
-
+    return call_sid
 
 def play_laml_on_active_call(play_laml_url):
     if not st.session_state.active_call_sid:
@@ -367,13 +371,31 @@ if st.button("📞 Start Call", use_container_width=True):
         st.warning("Select a contact or enter a phone number.")
         st.stop()
 
-    kathy_call_sid = start_signalwire_call(phone_number_to_call)
+    call_sid = start_signalwire_call(phone_number_to_call)
 
-    if kathy_call_sid:
-        st.success("Calling Kathy first. After she answers, the other person will be called.")
+    if not call_sid:
+        call_sid = get_latest_active_outbound_call(phone_number_to_call)
+
+    if call_sid:
+        st.success(f"GOT CALL SID: {call_sid}")
+
+        requests.post(
+            "https://profound-vibrancy-production-48fe.up.railway.app/set-call-state",
+            data={
+                "call_sid": call_sid,
+                "caller_number": phone_number_to_call
+            }
+        )
+
+        st.session_state.active_call_sid = call_sid
+        st.session_state.current_contact = phone_number_to_call
+        st.session_state.in_call = True
+        st.session_state.mode = "call"
+
+        st.success("Outbound call connected.")
         st.rerun()
     else:
-        st.error("Could not start Kathy's call leg.")
+        st.error("Call started, but I could not find the active outbound call SID.")
 
 else:
     current_contact = st.session_state.get("current_contact", "Unknown Caller")
@@ -393,10 +415,7 @@ st.markdown("---")
 check_for_active_webhook_call()
 
 if st.session_state.in_call:
-    if not st.session_state.active_call_sid:
-        st.warning("Calling Kathy first... wait until this changes to Call Mode Active before sending messages.")
-    else:
-        st.success("Call Mode Active")
+    st.success("Call Mode Active")
 else:
     st.info("In-Person Mode")
 
