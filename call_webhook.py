@@ -2,9 +2,6 @@ from flask import Flask, request, send_file, Response
 import json
 import os
 import requests
-import smtplib
-import threading
-from email.message import EmailMessage
 from pathlib import Path
 
 app = Flask(__name__)
@@ -22,44 +19,6 @@ CONFERENCE_NAME = "kathy_voice_room"
 SIGNALWIRE_PROJECT_ID = "547b4293-fd73-480e-809c-85af3ac21004"
 SIGNALWIRE_API_TOKEN = "PT726ab6df92adaa8abb79de7e9940748bb77adb0fdc225ecf"
 SIGNALWIRE_SPACE_URL = "myvoiceaid.signalwire.com"
-
-EMAIL_TO = os.environ.get("EMAIL_TO", "highvalleyai@gmail.com")
-EMAIL_FROM = os.environ.get("EMAIL_FROM")
-EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD")
-SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
-
-
-def send_sms_email(from_number, to_number, body):
-    if not EMAIL_FROM or not EMAIL_PASSWORD:
-        print("!!! Missing EMAIL_FROM or EMAIL_PASSWORD env vars")
-        return False
-
-    msg = EmailMessage()
-    msg["Subject"] = "New text received on Kathy app number"
-    msg["From"] = EMAIL_FROM
-    msg["To"] = EMAIL_TO
-    msg.set_content(f"""Kathy's app number received a text.
-
-From: {from_number}
-To: {to_number}
-
-Message:
-{body}
-""")
-
-    try:
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=10) as smtp:
-            smtp.starttls()
-            smtp.login(EMAIL_FROM, EMAIL_PASSWORD)
-            smtp.send_message(msg)
-
-        print(">>> SMS email sent")
-        return True
-
-    except Exception as e:
-        print("!!! SMS email failed:", str(e))
-        return False
 
 
 def save_call_state(data):
@@ -114,33 +73,6 @@ def call_kathy_into_conference():
         return response.json().get("sid") or response.json().get("Sid")
     except Exception:
         return None
-
-
-@app.route("/incoming-sms", methods=["GET", "POST"])
-def incoming_sms():
-    print(">>> INCOMING SMS HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
-
-    from_number = request.values.get("From", "")
-    to_number = request.values.get("To", "")
-    body = request.values.get("Body", "")
-
-    print("SMS From:", from_number)
-    print("SMS To:", to_number)
-    print("SMS Body:", body)
-
-    threading.Thread(
-        target=send_sms_email,
-        args=(from_number, to_number, body),
-        daemon=True
-    ).start()
-
-    xml = """<?xml version="1.0" encoding="UTF-8"?>
-<Response></Response>"""
-
-    return Response(xml, mimetype="text/xml")
 
 
 @app.route("/incoming-call", methods=["GET", "POST"])
@@ -232,7 +164,7 @@ def typed_message_cxml():
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Play>{WEBHOOK_BASE_URL}/typed-message-audio</Play>
-    <Redirect method="GET">{WEBHOOK_BASE_URL}/kathy-join-conference</Redirect>
+    <Redirect method="GET">https://profound-vibrancy-production-48fe.up.railway.app/kathy-join-conference</Redirect>
 </Response>"""
 
     return Response(xml, mimetype="text/xml")
@@ -249,7 +181,6 @@ def typed_message_audio():
         TYPED_AUDIO_FILE,
         mimetype="audio/mpeg"
     )
-
 
 @app.route("/call-status", methods=["GET", "POST"])
 def call_status():
@@ -298,17 +229,14 @@ def set_call_state():
 @app.route("/call-state", methods=["GET"])
 def get_call_state():
     return load_call_state(), 200
-
+    
 @app.route("/start-kathy-leg", methods=["GET", "POST"])
 def start_kathy_leg():
     print(">>> START KATHY LEG HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
 
     kathy_call_sid = call_kathy_into_conference()
-    current_state = load_call_state()
 
+    current_state = load_call_state()
     save_call_state({
         **current_state,
         "kathy_call_sid": kathy_call_sid,
@@ -316,11 +244,7 @@ def start_kathy_leg():
         "status": "conference"
     })
 
-    if not kathy_call_sid:
-        return "Could not start Kathy leg", 500
-
     return "OK", 200
-
 
 if __name__ == "__main__":
     app.run(
