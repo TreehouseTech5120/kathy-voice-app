@@ -177,11 +177,6 @@ def start_signalwire_call(to_number):
         return None
 
     data = response.json()
-
-    # Restore Kathy's listening leg so she can hear the other party.
-    # This was removed during debugging, but outbound requires it.
-    requests.get("https://profound-vibrancy-production-48fe.up.railway.app/start-kathy-leg")
-
     call_sid = data.get("sid") or data.get("Sid") or data.get("call_sid") or data.get("id")
 
     if call_sid:
