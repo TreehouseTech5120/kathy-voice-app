@@ -20,6 +20,26 @@ SIGNALWIRE_PROJECT_ID = "547b4293-fd73-480e-809c-85af3ac21004"
 SIGNALWIRE_API_TOKEN = "PT726ab6df92adaa8abb79de7e9940748bb77adb0fdc225ecf"
 SIGNALWIRE_SPACE_URL = "myvoiceaid.signalwire.com"
 
+COMPLETED_STATUSES = {"completed", "failed", "busy", "no-answer", "canceled"}
+
+
+def log(message):
+    print(f">>> {message}", flush=True)
+
+
+def conference_xml():
+    # Keep this boring/default on purpose. No waitUrl edits, no muting, no experiments.
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Dial>
+        <Conference
+            startConferenceOnEnter="true"
+            endConferenceOnExit="true">
+            {CONFERENCE_NAME}
+        </Conference>
+    </Dial>
+</Response>'''
+
 
 def save_call_state(data):
     with open(CALL_STATE_FILE, "w") as f:
@@ -33,18 +53,15 @@ def load_call_state():
     except Exception:
         return {
             "in_call": False,
-            "active_call_sid": None,
+            "active_call_sid": None,      # the person Kathy is trying to talk to
+            "kathy_call_sid": None,       # Kathy's listening phone leg
             "caller_number": None,
             "status": "none"
         }
 
 
 def call_kathy_into_conference():
-    print(">>> CALLING KATHY INTO CONFERENCE")
-
-    if not SIGNALWIRE_PROJECT_ID or not SIGNALWIRE_API_TOKEN or not SIGNALWIRE_SPACE_URL:
-        print("!!! Missing SignalWire env vars")
-        return None
+    log("CALLING KATHY INTO CONFERENCE")
 
     url = f"https://{SIGNALWIRE_SPACE_URL}/api/laml/2010-04-01/Accounts/{SIGNALWIRE_PROJECT_ID}/Calls.json"
 
@@ -57,45 +74,36 @@ def call_kathy_into_conference():
         "StatusCallbackMethod": "POST"
     }
 
-    response = requests.post(
-        url,
-        data=payload,
-        auth=(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
-        timeout=15
-    )
-
-    print("SignalWire response:", response.status_code, response.text)
-
-    if response.status_code >= 400:
-        return None
-
     try:
-        return response.json().get("sid") or response.json().get("Sid")
-    except Exception:
+        response = requests.post(
+            url,
+            data=payload,
+            auth=(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
+            timeout=15
+        )
+
+        print("SignalWire Kathy response:", response.status_code, response.text, flush=True)
+
+        if response.status_code >= 400:
+            return None
+
+        data = response.json()
+        return data.get("sid") or data.get("Sid")
+
+    except Exception as e:
+        print("!!! SignalWire Kathy exception:", str(e), flush=True)
         return None
 
 
 @app.route("/incoming-call", methods=["GET", "POST"])
 def incoming_call():
-    print(">>> INCOMING CALL HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
+    log("INCOMING CALL HIT")
+    print("METHOD:", request.method, flush=True)
+    print("ARGS:", dict(request.args), flush=True)
+    print("FORM:", dict(request.form), flush=True)
 
-    call_sid = (
-        request.values.get("CallSid")
-        or request.values.get("call_sid")
-        or request.values.get("callsid")
-        or request.values.get("Sid")
-        or request.values.get("sid")
-    )
-
-    caller_number = (
-        request.values.get("From")
-        or request.values.get("from")
-        or request.values.get("Caller")
-        or request.values.get("caller")
-    )
+    call_sid = request.values.get("CallSid") or request.values.get("Sid") or request.values.get("sid")
+    caller_number = request.values.get("From") or request.values.get("Caller") or "Unknown Caller"
 
     kathy_call_sid = call_kathy_into_conference()
 
@@ -107,44 +115,48 @@ def incoming_call():
         "status": "conference"
     })
 
-    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-    <Dial>
-        <Conference
-            startConferenceOnEnter="true"
-            endConferenceOnExit="true">
-            {CONFERENCE_NAME}
-        </Conference>
-    </Dial>
-</Response>"""
+    print("STATE SAVED inbound:", load_call_state(), flush=True)
+    return Response(conference_xml(), mimetype="text/xml")
 
-    return Response(xml, mimetype="text/xml")
+
+@app.route("/start-kathy-leg", methods=["GET", "POST"])
+def start_kathy_leg():
+    log("START KATHY LEG HIT")
+    print("METHOD:", request.method, flush=True)
+    print("ARGS:", dict(request.args), flush=True)
+    print("FORM:", dict(request.form), flush=True)
+
+    current_state = load_call_state()
+    kathy_call_sid = call_kathy_into_conference()
+
+    save_call_state({
+        **current_state,
+        "in_call": True,
+        "kathy_call_sid": kathy_call_sid,
+        "status": "conference"
+    })
+
+    print("STATE SAVED start-kathy-leg:", load_call_state(), flush=True)
+
+    if not kathy_call_sid:
+        return "Could not start Kathy leg", 500
+
+    return "OK", 200
 
 
 @app.route("/kathy-join-conference", methods=["GET", "POST"])
 def kathy_join_conference():
-    print(">>> KATHY JOIN CONFERENCE HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
+    log("KATHY JOIN CONFERENCE HIT")
+    print("METHOD:", request.method, flush=True)
+    print("ARGS:", dict(request.args), flush=True)
+    print("FORM:", dict(request.form), flush=True)
 
-    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-    <Dial>
-        <Conference
-            startConferenceOnEnter="true"
-            endConferenceOnExit="true">
-            {CONFERENCE_NAME}
-        </Conference>
-    </Dial>
-</Response>"""
-
-    return Response(xml, mimetype="text/xml")
+    return Response(conference_xml(), mimetype="text/xml")
 
 
 @app.route("/upload-typed-audio", methods=["POST"])
 def upload_typed_audio():
-    print(">>> UPLOAD TYPED AUDIO HIT")
+    log("UPLOAD TYPED AUDIO HIT")
 
     audio_bytes = request.get_data()
 
@@ -159,92 +171,106 @@ def upload_typed_audio():
 
 @app.route("/typed-message-cxml", methods=["GET", "POST"])
 def typed_message_cxml():
-    print(">>> TYPED MESSAGE CXML HIT")
+    log("TYPED MESSAGE CXML HIT")
 
-    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+    xml = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Play>{WEBHOOK_BASE_URL}/typed-message-audio</Play>
-    <Redirect method="GET">https://profound-vibrancy-production-48fe.up.railway.app/kathy-join-conference</Redirect>
-</Response>"""
+    <Redirect method="GET">{WEBHOOK_BASE_URL}/kathy-join-conference</Redirect>
+</Response>'''
 
     return Response(xml, mimetype="text/xml")
 
 
 @app.route("/typed-message-audio", methods=["GET"])
 def typed_message_audio():
-    print(">>> TYPED MESSAGE AUDIO HIT")
+    log("TYPED MESSAGE AUDIO HIT")
 
     if not TYPED_AUDIO_FILE.exists():
         return "Typed audio file not found", 404
 
-    return send_file(
-        TYPED_AUDIO_FILE,
-        mimetype="audio/mpeg"
-    )
+    return send_file(TYPED_AUDIO_FILE, mimetype="audio/mpeg")
+
 
 @app.route("/call-status", methods=["GET", "POST"])
 def call_status():
-    print(">>> CALL STATUS HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
+    log("CALL STATUS HIT")
+    print("METHOD:", request.method, flush=True)
+    print("ARGS:", dict(request.args), flush=True)
+    print("FORM:", dict(request.form), flush=True)
 
-    call_status = (
+    call_sid = request.values.get("CallSid") or request.values.get("Sid") or request.values.get("sid")
+    call_status_value = (
         request.values.get("CallStatus")
         or request.values.get("call_status")
         or request.values.get("callstatus")
         or request.values.get("DialCallStatus")
     )
 
-    if call_status in ["completed", "failed", "busy", "no-answer", "canceled"]:
-        current_state = load_call_state()
+    current_state = load_call_state()
+
+    # If the Streamlit app manually posts CallStatus=completed with no CallSid, end everything.
+    if call_status_value in COMPLETED_STATUSES and not call_sid:
         save_call_state({
             **current_state,
             "in_call": False,
             "active_call_sid": None,
             "kathy_call_sid": None,
-            "status": call_status
+            "status": call_status_value
         })
+        print("STATE SAVED manual/end:", load_call_state(), flush=True)
+        return "OK", 200
+
+    # Only end the whole session when the external/primary leg ends.
+    # Do NOT let Kathy's voicemail/busy/completed callback erase the active call state.
+    if call_status_value in COMPLETED_STATUSES:
+        if call_sid and call_sid == current_state.get("active_call_sid"):
+            save_call_state({
+                **current_state,
+                "in_call": False,
+                "active_call_sid": None,
+                "kathy_call_sid": None,
+                "status": call_status_value
+            })
+            print("STATE SAVED active leg completed:", load_call_state(), flush=True)
+        elif call_sid and call_sid == current_state.get("kathy_call_sid"):
+            save_call_state({
+                **current_state,
+                "kathy_call_sid": None,
+                "status": f"kathy_leg_{call_status_value}"
+            })
+            print("STATE SAVED Kathy leg ended only:", load_call_state(), flush=True)
+        else:
+            print("Status callback for unrelated/old CallSid ignored:", call_sid, call_status_value, flush=True)
 
     return "OK", 200
 
 
 @app.route("/set-call-state", methods=["POST"])
 def set_call_state():
-    print(">>> SET CALL STATE HIT")
+    log("SET CALL STATE HIT")
+    print("FORM:", dict(request.form), flush=True)
 
     call_sid = request.values.get("call_sid")
     caller_number = request.values.get("caller_number")
 
+    current_state = load_call_state()
     save_call_state({
+        **current_state,
         "in_call": True,
         "active_call_sid": call_sid,
         "caller_number": caller_number,
         "status": "manual"
     })
 
+    print("STATE SAVED set-call-state:", load_call_state(), flush=True)
     return "OK", 200
 
 
 @app.route("/call-state", methods=["GET"])
 def get_call_state():
     return load_call_state(), 200
-    
-@app.route("/start-kathy-leg", methods=["GET", "POST"])
-def start_kathy_leg():
-    print(">>> START KATHY LEG HIT")
 
-    kathy_call_sid = call_kathy_into_conference()
-
-    current_state = load_call_state()
-    save_call_state({
-        **current_state,
-        "kathy_call_sid": kathy_call_sid,
-        "in_call": True,
-        "status": "conference"
-    })
-
-    return "OK", 200
 
 if __name__ == "__main__":
     app.run(
