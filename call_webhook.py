@@ -2,9 +2,10 @@ from flask import Flask, request, send_file, Response
 import json
 import os
 import requests
+import smtplib
 import threading
+from email.message import EmailMessage
 from pathlib import Path
-from urllib.parse import quote, unquote
 
 app = Flask(__name__)
 
@@ -22,68 +23,42 @@ SIGNALWIRE_PROJECT_ID = "547b4293-fd73-480e-809c-85af3ac21004"
 SIGNALWIRE_API_TOKEN = "PT726ab6df92adaa8abb79de7e9940748bb77adb0fdc225ecf"
 SIGNALWIRE_SPACE_URL = "myvoiceaid.signalwire.com"
 
-# Resend email settings
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
 EMAIL_TO = os.environ.get("EMAIL_TO", "highvalleyai@gmail.com")
-EMAIL_FROM = os.environ.get("EMAIL_FROM", "onboarding@resend.dev")
-
-
-def conference_xml():
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-    <Dial>
-        <Conference
-            startConferenceOnEnter="true"
-            endConferenceOnExit="true"
-            waitUrl=""
-            beep="false">
-            {CONFERENCE_NAME}
-        </Conference>
-    </Dial>
-</Response>"""
+EMAIL_FROM = os.environ.get("EMAIL_FROM")
+EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD")
+SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
 
 
 def send_sms_email(from_number, to_number, body):
-    if not RESEND_API_KEY:
-        print("!!! Missing RESEND_API_KEY env var")
+    if not EMAIL_FROM or not EMAIL_PASSWORD:
+        print("!!! Missing EMAIL_FROM or EMAIL_PASSWORD env vars")
         return False
 
-    payload = {
-        "from": f"Kathy SMS <{EMAIL_FROM}>",
-        "to": [EMAIL_TO],
-        "subject": "New text received on Kathy app number",
-        "text": f"""Kathy's app number received a text.
+    msg = EmailMessage()
+    msg["Subject"] = "New text received on Kathy app number"
+    msg["From"] = EMAIL_FROM
+    msg["To"] = EMAIL_TO
+    msg.set_content(f"""Kathy's app number received a text.
 
 From: {from_number}
 To: {to_number}
 
 Message:
 {body}
-"""
-    }
+""")
 
     try:
-        response = requests.post(
-            "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {RESEND_API_KEY}",
-                "Content-Type": "application/json"
-            },
-            json=payload,
-            timeout=15
-        )
+        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=10) as smtp:
+            smtp.starttls()
+            smtp.login(EMAIL_FROM, EMAIL_PASSWORD)
+            smtp.send_message(msg)
 
-        print("Resend response:", response.status_code, response.text)
-
-        if response.status_code >= 400:
-            print("!!! Resend email failed")
-            return False
-
-        print(">>> SMS email sent via Resend")
+        print(">>> SMS email sent")
         return True
 
     except Exception as e:
-        print("!!! Resend email exception:", str(e))
+        print("!!! SMS email failed:", str(e))
         return False
 
 
@@ -100,13 +75,14 @@ def load_call_state():
         return {
             "in_call": False,
             "active_call_sid": None,
-            "kathy_call_sid": None,
             "caller_number": None,
             "status": "none"
         }
 
 
-def create_signalwire_call(to_number, join_url, status_callback=True):
+def call_kathy_into_conference():
+    print(">>> CALLING KATHY INTO CONFERENCE")
+
     if not SIGNALWIRE_PROJECT_ID or not SIGNALWIRE_API_TOKEN or not SIGNALWIRE_SPACE_URL:
         print("!!! Missing SignalWire env vars")
         return None
@@ -114,53 +90,30 @@ def create_signalwire_call(to_number, join_url, status_callback=True):
     url = f"https://{SIGNALWIRE_SPACE_URL}/api/laml/2010-04-01/Accounts/{SIGNALWIRE_PROJECT_ID}/Calls.json"
 
     payload = {
-        "To": to_number,
+        "To": KATHY_PHONE_NUMBER,
         "From": SIGNALWIRE_NUMBER,
-        "Url": join_url,
-        "Method": "GET"
+        "Url": f"{WEBHOOK_BASE_URL}/kathy-join-conference",
+        "Method": "GET",
+        "StatusCallback": f"{WEBHOOK_BASE_URL}/call-status",
+        "StatusCallbackMethod": "POST"
     }
 
-    if status_callback:
-        payload["StatusCallback"] = f"{WEBHOOK_BASE_URL}/call-status"
-        payload["StatusCallbackMethod"] = "POST"
+    response = requests.post(
+        url,
+        data=payload,
+        auth=(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
+        timeout=15
+    )
 
-    try:
-        response = requests.post(
-            url,
-            data=payload,
-            auth=(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
-            timeout=15
-        )
+    print("SignalWire response:", response.status_code, response.text)
 
-        print("SignalWire response:", response.status_code, response.text)
-
-        if response.status_code >= 400:
-            return None
-
-        try:
-            return response.json().get("sid") or response.json().get("Sid")
-        except Exception:
-            return None
-
-    except Exception as e:
-        print("!!! SignalWire create call exception:", str(e))
+    if response.status_code >= 400:
         return None
 
-
-def call_kathy_into_conference():
-    print(">>> CALLING KATHY INTO CONFERENCE")
-    return create_signalwire_call(
-        KATHY_PHONE_NUMBER,
-        f"{WEBHOOK_BASE_URL}/kathy-join-conference"
-    )
-
-
-def call_other_party_into_conference(to_number):
-    print(">>> CALLING OTHER PARTY INTO CONFERENCE:", to_number)
-    return create_signalwire_call(
-        to_number,
-        f"{WEBHOOK_BASE_URL}/external-join-conference"
-    )
+    try:
+        return response.json().get("sid") or response.json().get("Sid")
+    except Exception:
+        return None
 
 
 @app.route("/incoming-sms", methods=["GET", "POST"])
@@ -184,106 +137,10 @@ def incoming_sms():
         daemon=True
     ).start()
 
-    return Response("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>", mimetype="text/xml")
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<Response></Response>"""
 
-
-@app.route("/start-outbound-call", methods=["POST"])
-def start_outbound_call():
-    """
-    New outbound flow:
-    1. Call Kathy first.
-    2. When she answers, /outbound-kathy-answered calls the other party.
-    3. Both join the same conference.
-    """
-    print(">>> START OUTBOUND CALL HIT")
-    print("FORM:", dict(request.form))
-
-    to_number = request.values.get("to_number") or request.values.get("To") or request.values.get("caller_number")
-
-    if not to_number:
-        return {"error": "Missing to_number"}, 400
-
-    encoded_target = quote(to_number, safe="")
-    kathy_join_url = f"{WEBHOOK_BASE_URL}/outbound-kathy-answered?target={encoded_target}"
-
-    kathy_call_sid = create_signalwire_call(KATHY_PHONE_NUMBER, kathy_join_url)
-
-    save_call_state({
-        "in_call": True,
-        "active_call_sid": None,
-        "kathy_call_sid": kathy_call_sid,
-        "caller_number": to_number,
-        "status": "calling_kathy_first"
-    })
-
-    if not kathy_call_sid:
-        return {"error": "Could not call Kathy"}, 500
-
-    return {
-        "status": "calling_kathy_first",
-        "kathy_call_sid": kathy_call_sid,
-        "target_number": to_number
-    }, 200
-
-
-@app.route("/outbound-kathy-answered", methods=["GET", "POST"])
-def outbound_kathy_answered():
-    print(">>> OUTBOUND KATHY ANSWERED HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
-
-    target_number = unquote(request.values.get("target", ""))
-    kathy_call_sid = request.values.get("CallSid") or request.values.get("Sid")
-
-    target_call_sid = None
-    if target_number:
-        target_call_sid = call_other_party_into_conference(target_number)
-
-    current_state = load_call_state()
-    save_call_state({
-        **current_state,
-        "in_call": True,
-        "active_call_sid": target_call_sid,
-        "kathy_call_sid": kathy_call_sid or current_state.get("kathy_call_sid"),
-        "caller_number": target_number or current_state.get("caller_number"),
-        "status": "conference"
-    })
-
-    return Response(conference_xml(), mimetype="text/xml")
-
-
-@app.route("/external-join-conference", methods=["GET", "POST"])
-def external_join_conference():
-    print(">>> EXTERNAL JOIN CONFERENCE HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
-
-    return Response(conference_xml(), mimetype="text/xml")
-
-
-@app.route("/start-kathy-leg", methods=["GET", "POST"])
-def start_kathy_leg():
-    print(">>> START KATHY LEG HIT")
-    print("METHOD:", request.method)
-    print("ARGS:", dict(request.args))
-    print("FORM:", dict(request.form))
-
-    kathy_call_sid = call_kathy_into_conference()
-    current_state = load_call_state()
-
-    save_call_state({
-        **current_state,
-        "in_call": True,
-        "kathy_call_sid": kathy_call_sid,
-        "status": "conference"
-    })
-
-    if not kathy_call_sid:
-        return "Could not start Kathy leg", 500
-
-    return "OK", 200
+    return Response(xml, mimetype="text/xml")
 
 
 @app.route("/incoming-call", methods=["GET", "POST"])
@@ -318,7 +175,18 @@ def incoming_call():
         "status": "conference"
     })
 
-    return Response(conference_xml(), mimetype="text/xml")
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Dial>
+        <Conference
+            startConferenceOnEnter="true"
+            endConferenceOnExit="true">
+            {CONFERENCE_NAME}
+        </Conference>
+    </Dial>
+</Response>"""
+
+    return Response(xml, mimetype="text/xml")
 
 
 @app.route("/kathy-join-conference", methods=["GET", "POST"])
@@ -328,7 +196,18 @@ def kathy_join_conference():
     print("ARGS:", dict(request.args))
     print("FORM:", dict(request.form))
 
-    return Response(conference_xml(), mimetype="text/xml")
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Dial>
+        <Conference
+            startConferenceOnEnter="true"
+            endConferenceOnExit="true">
+            {CONFERENCE_NAME}
+        </Conference>
+    </Dial>
+</Response>"""
+
+    return Response(xml, mimetype="text/xml")
 
 
 @app.route("/upload-typed-audio", methods=["POST"])
@@ -353,7 +232,7 @@ def typed_message_cxml():
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Play>{WEBHOOK_BASE_URL}/typed-message-audio</Play>
-    <Redirect method="GET">{WEBHOOK_BASE_URL}/external-join-conference</Redirect>
+    <Redirect method="GET">{WEBHOOK_BASE_URL}/kathy-join-conference</Redirect>
 </Response>"""
 
     return Response(xml, mimetype="text/xml")
@@ -379,21 +258,21 @@ def call_status():
     print("ARGS:", dict(request.args))
     print("FORM:", dict(request.form))
 
-    call_status_value = (
+    call_status = (
         request.values.get("CallStatus")
         or request.values.get("call_status")
         or request.values.get("callstatus")
         or request.values.get("DialCallStatus")
     )
 
-    if call_status_value in ["completed", "failed", "busy", "no-answer", "canceled"]:
+    if call_status in ["completed", "failed", "busy", "no-answer", "canceled"]:
         current_state = load_call_state()
         save_call_state({
             **current_state,
             "in_call": False,
             "active_call_sid": None,
             "kathy_call_sid": None,
-            "status": call_status_value
+            "status": call_status
         })
 
     return "OK", 200
@@ -402,15 +281,11 @@ def call_status():
 @app.route("/set-call-state", methods=["POST"])
 def set_call_state():
     print(">>> SET CALL STATE HIT")
-    print("FORM:", dict(request.form))
 
     call_sid = request.values.get("call_sid")
     caller_number = request.values.get("caller_number")
 
-    current_state = load_call_state()
-
     save_call_state({
-        **current_state,
         "in_call": True,
         "active_call_sid": call_sid,
         "caller_number": caller_number,
@@ -423,6 +298,28 @@ def set_call_state():
 @app.route("/call-state", methods=["GET"])
 def get_call_state():
     return load_call_state(), 200
+
+@app.route("/start-kathy-leg", methods=["GET", "POST"])
+def start_kathy_leg():
+    print(">>> START KATHY LEG HIT")
+    print("METHOD:", request.method)
+    print("ARGS:", dict(request.args))
+    print("FORM:", dict(request.form))
+
+    kathy_call_sid = call_kathy_into_conference()
+    current_state = load_call_state()
+
+    save_call_state({
+        **current_state,
+        "kathy_call_sid": kathy_call_sid,
+        "in_call": True,
+        "status": "conference"
+    })
+
+    if not kathy_call_sid:
+        return "Could not start Kathy leg", 500
+
+    return "OK", 200
 
 
 if __name__ == "__main__":
