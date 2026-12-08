@@ -3,6 +3,7 @@ import requests
 import streamlit as st
 import time
 from pathlib import Path
+import os
 
 from streamlit_autorefresh import st_autorefresh
 from requests.auth import HTTPBasicAuth
@@ -24,7 +25,7 @@ SIGNALWIRE_BASE_URL = (
 )
 
 VOICE_ID = "Z6M3ubAywLVnfDsgdx17"
-ELEVENLABS_API_KEY = "54a1338ac3c251f013476ce31fac0d320d9657f0a37718283ebe8fe2a72425fa"
+ELEVENLABS_API_KEY = os.environ["sk_0cee3ddbeef11ee39616d0e57484e0fcaa4a227e35e2efee"]
 client = ElevenLabs(api_key=ELEVENLABS_API_KEY)
 
 contacts = {
