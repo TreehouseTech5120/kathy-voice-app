@@ -10,6 +10,7 @@ import os
 from streamlit_autorefresh import st_autorefresh
 from requests.auth import HTTPBasicAuth
 from elevenlabs.client import ElevenLabs
+from elevenlabs.core.api_error import ApiError
 
 APP_DIR = Path(__file__).parent
 TYPED_AUDIO_FILE = APP_DIR / "typed_message.mp3"
@@ -103,8 +104,7 @@ def check_for_active_webhook_call():
         return
 
 
-@st.cache_data
-def generate_audio_cached(text):
+def generate_audio(text):
     audio = client.text_to_speech.convert(
         voice_id=VOICE_ID,
         model_id="eleven_multilingual_v2",
@@ -119,6 +119,11 @@ def generate_audio_cached(text):
         }
     )
     return b"".join(audio)
+
+
+@st.cache_data
+def generate_audio_cached(text):
+    return generate_audio(text)
 
 
 def play_audio(audio_bytes):
@@ -186,7 +191,7 @@ def start_kathy_listening_leg():
         st.warning(f"Kathy listening leg did not start: {response.status_code} {response.text}")
 
 
-def play_preset_in_conference(preset_url):
+def play_audio_in_conference(get_audio_url):
     active_call_sid = st.session_state.active_call_sid
     if not active_call_sid:
         st.warning("No active call yet.")
@@ -219,14 +224,10 @@ def play_preset_in_conference(preset_url):
             st.warning("Wait until both phones are connected, then try the preset again.")
             return
 
-        # Read the audio URL from the preset and leave its call redirect unused.
-        response = requests.get(preset_url, timeout=8)
-        response.raise_for_status()
-        play_elements = ElementTree.fromstring(response.content).findall("Play")
-        audio_url = (play_elements[0].text or "").strip() if len(play_elements) == 1 else ""
+        audio_url = get_audio_url()
         audio_address = urlsplit(audio_url)
         if audio_address.scheme != "https" or not audio_address.hostname:
-            st.error("This preset has no usable audio URL.")
+            st.error("No usable audio URL was returned.")
             return
 
         response = requests.post(
@@ -236,50 +237,49 @@ def play_preset_in_conference(preset_url):
             timeout=8,
         )
         response.raise_for_status()
+    except ApiError:
+        st.error("ElevenLabs could not generate this message.")
     except requests.HTTPError as error:
-        st.error(f"Preset playback request failed (HTTP {error.response.status_code}).")
+        st.error(f"Audio playback request failed (HTTP {error.response.status_code}).")
     except requests.RequestException:
-        st.error("Could not confirm preset playback. Listen before trying again.")
+        st.error("Could not confirm audio playback. Listen before trying again.")
     except (ElementTree.ParseError, KeyError, TypeError, ValueError):
-        st.error("Could not read the preset or conference details.")
+        st.error("Could not read the audio or conference details.")
     else:
-        st.success("Sent preset audio to the call.")
+        st.success("Sent audio to the call.")
+
+
+def play_preset_in_conference(preset_url):
+    def get_audio_url():
+        # Read the audio URL from the preset and leave its call redirect unused.
+        response = requests.get(preset_url, timeout=8)
+        response.raise_for_status()
+        play_elements = ElementTree.fromstring(response.content).findall("Play")
+        return (play_elements[0].text or "").strip() if len(play_elements) == 1 else ""
+
+    play_audio_in_conference(get_audio_url)
 
 
 def play_typed_text_on_active_call(text):
-    if not st.session_state.active_call_sid:
-        st.warning("No active call.")
+    upload_key = os.environ.get("TYPED_AUDIO_UPLOAD_KEY")
+    if not upload_key:
+        st.error("Typed call playback is missing its Railway upload key.")
         return
 
-    audio_bytes = generate_audio_cached(text)
+    def get_audio_url():
+        # Generate live replies without keeping their text in Streamlit's shared cache.
+        audio_bytes = generate_audio(text)
+        response = requests.post(
+            f"{WEBHOOK_BASE_URL}/conference-audio",
+            data=audio_bytes,
+            headers={"Content-Type": "audio/mpeg", "X-Audio-Upload-Key": upload_key},
+            timeout=15,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        return f"{WEBHOOK_BASE_URL}/conference-audio/{response.json()['clip_id']}"
 
-    upload_response = requests.post(
-        f"{WEBHOOK_BASE_URL}/upload-typed-audio",
-        data=audio_bytes,
-        headers={"Content-Type": "audio/mpeg"},
-        timeout=15,
-    )
-
-    if upload_response.status_code != 200:
-        st.error(f"Could not upload typed audio: {upload_response.status_code} {upload_response.text}")
-        return
-
-    time.sleep(1)
-
-    url = f"{SIGNALWIRE_BASE_URL}/Calls/{st.session_state.active_call_sid}.json"
-    payload = {"Url": f"{WEBHOOK_BASE_URL}/typed-message-cxml", "Method": "GET"}
-
-    response = requests.post(
-        url,
-        data=payload,
-        auth=HTTPBasicAuth(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
-        timeout=15,
-    )
-
-    if response.status_code not in [200, 201]:
-        st.error(f"SignalWire update error: {response.status_code} {response.text}")
-    else:
-        st.success("Typed message sent to active call.")
+    play_audio_in_conference(get_audio_url)
 
 
 def clear_call_state():
