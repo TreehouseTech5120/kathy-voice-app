@@ -25,7 +25,7 @@ SIGNALWIRE_BASE_URL = (
 )
 
 VOICE_ID = "Z6M3ubAywLVnfDsgdx17"
-ELEVENLABS_API_KEY = os.environ["sk_0cee3ddbeef11ee39616d0e57484e0fcaa4a227e35e2efee"]
+ELEVENLABS_API_KEY = os.environ["ELEVENLABS_API_KEY"]
 client = ElevenLabs(api_key=ELEVENLABS_API_KEY)
 
 contacts = {
