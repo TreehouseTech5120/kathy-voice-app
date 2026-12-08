@@ -246,7 +246,7 @@ def play_audio_in_conference(get_audio_url):
     except (ElementTree.ParseError, KeyError, TypeError, ValueError):
         st.error("Could not read the audio or conference details.")
     else:
-        st.success("Sent audio to the call.")
+        st.success("SignalWire accepted the playback request.")
 
 
 def play_preset_in_conference(preset_url):
@@ -277,7 +277,7 @@ def play_typed_text_on_active_call(text):
             allow_redirects=False,
         )
         response.raise_for_status()
-        return f"{WEBHOOK_BASE_URL}/conference-audio/{response.json()['clip_id']}"
+        return f"{WEBHOOK_BASE_URL}/conference-audio/{response.json()['clip_id']}.mp3"
 
     play_audio_in_conference(get_audio_url)
 
