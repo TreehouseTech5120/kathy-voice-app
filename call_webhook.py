@@ -1,7 +1,11 @@
 from flask import Flask, request, send_file, Response
+import hmac
 import json
 import os
 import requests
+import secrets
+from threading import Lock, Timer
+from time import monotonic
 from pathlib import Path
 
 app = Flask(__name__)
@@ -152,6 +156,57 @@ def kathy_join_conference():
     print("FORM:", dict(request.form), flush=True)
 
     return Response(conference_xml(), mimetype="text/xml")
+
+
+# This webhook runs in one process. Keep short-lived conference clips in memory.
+CONFERENCE_AUDIO_TTL = 300
+MAX_AUDIO_BYTES = 1024 * 1024
+MAX_ACTIVE_CLIPS = 32
+conference_clips = {}
+conference_clips_lock = Lock()
+
+
+def discard_conference_clip(clip_id):
+    with conference_clips_lock:
+        conference_clips.pop(clip_id, None)
+
+
+@app.route("/conference-audio", methods=["POST"])
+def upload_conference_audio():
+    upload_key = os.environ.get("TYPED_AUDIO_UPLOAD_KEY")
+    provided_key = request.headers.get("X-Audio-Upload-Key", "")
+    if not upload_key:
+        return "Audio uploads are not configured", 503
+    if not hmac.compare_digest(upload_key.encode(), provided_key.encode()):
+        return "Unauthorized", 401
+    if request.mimetype != "audio/mpeg":
+        return "Expected MP3 audio", 415
+
+    audio = request.stream.read(MAX_AUDIO_BYTES + 1)
+    if len(audio) > MAX_AUDIO_BYTES:
+        return "Audio clip too large", 413
+    if not audio:
+        return "No audio received", 400
+
+    clip_id = secrets.token_urlsafe(24)
+    with conference_clips_lock:
+        if len(conference_clips) >= MAX_ACTIVE_CLIPS:
+            return "Too many active clips", 429
+        conference_clips[clip_id] = (monotonic() + CONFERENCE_AUDIO_TTL, audio)
+
+    expiry = Timer(CONFERENCE_AUDIO_TTL, discard_conference_clip, args=(clip_id,))
+    expiry.daemon = True
+    expiry.start()
+    return {"clip_id": clip_id}, 201
+
+
+@app.route("/conference-audio/<clip_id>", methods=["GET"])
+def get_conference_audio(clip_id):
+    with conference_clips_lock:
+        clip = conference_clips.get(clip_id)
+    if clip is None or monotonic() >= clip[0]:
+        return "Audio clip not found", 404
+    return Response(clip[1], mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.route("/upload-typed-audio", methods=["POST"])
