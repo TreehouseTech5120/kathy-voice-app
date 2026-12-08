@@ -1,5 +1,6 @@
 from flask import Flask, request, send_file, Response
 import hmac
+from io import BytesIO
 import json
 import os
 import requests
@@ -200,13 +201,22 @@ def upload_conference_audio():
     return {"clip_id": clip_id}, 201
 
 
+@app.route("/conference-audio/<clip_id>.mp3", methods=["GET"])
 @app.route("/conference-audio/<clip_id>", methods=["GET"])
 def get_conference_audio(clip_id):
     with conference_clips_lock:
         clip = conference_clips.get(clip_id)
     if clip is None or monotonic() >= clip[0]:
         return "Audio clip not found", 404
-    return Response(clip[1], mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+    log(f"Conference audio {request.method} ({len(clip[1])} bytes)")
+    response = send_file(
+        BytesIO(clip[1]),
+        mimetype="audio/mpeg",
+        download_name="typed-reply.mp3",
+        conditional=True,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/upload-typed-audio", methods=["POST"])
