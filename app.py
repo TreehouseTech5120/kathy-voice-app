@@ -3,6 +3,8 @@ import requests
 import streamlit as st
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
 import os
 
 from streamlit_autorefresh import st_autorefresh
@@ -184,25 +186,64 @@ def start_kathy_listening_leg():
         st.warning(f"Kathy listening leg did not start: {response.status_code} {response.text}")
 
 
-def play_laml_on_active_call(play_laml_url):
-    if not st.session_state.active_call_sid:
+def play_preset_in_conference(preset_url):
+    active_call_sid = st.session_state.active_call_sid
+    if not active_call_sid:
         st.warning("No active call yet.")
         return
 
-    url = f"{SIGNALWIRE_BASE_URL}/Calls/{st.session_state.active_call_sid}.json"
-    payload = {"Url": play_laml_url, "Method": "GET"}
+    auth = HTTPBasicAuth(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN)
+    room_name = "kathy_voice_room"
 
-    response = requests.post(
-        url,
-        data=payload,
-        auth=HTTPBasicAuth(SIGNALWIRE_PROJECT_ID, SIGNALWIRE_API_TOKEN),
-        timeout=15,
-    )
+    try:
+        response = requests.get(
+            f"{SIGNALWIRE_BASE_URL}/Conferences.json",
+            params={"FriendlyName": room_name, "Status": "in-progress"},
+            auth=auth,
+            timeout=8,
+        )
+        response.raise_for_status()
+        rooms = [
+            room for room in response.json()["conferences"]
+            if room["friendly_name"] == room_name and room["status"] == "in-progress"
+        ]
+        if len(rooms) != 1:
+            st.warning("Wait until both phones are connected, then try the preset again.")
+            return
 
-    if response.status_code not in [200, 201]:
-        st.error(f"SignalWire update error: {response.status_code} {response.text}")
+        conference_url = f"{SIGNALWIRE_BASE_URL}/Conferences/{rooms[0]['sid']}"
+        response = requests.get(f"{conference_url}/Participants.json", auth=auth, timeout=8)
+        response.raise_for_status()
+        participants = {person["call_sid"] for person in response.json()["participants"]}
+        if len(participants) != 2 or active_call_sid not in participants:
+            st.warning("Wait until both phones are connected, then try the preset again.")
+            return
+
+        # Read the audio URL from the preset and leave its call redirect unused.
+        response = requests.get(preset_url, timeout=8)
+        response.raise_for_status()
+        play_elements = ElementTree.fromstring(response.content).findall("Play")
+        audio_url = (play_elements[0].text or "").strip() if len(play_elements) == 1 else ""
+        audio_address = urlsplit(audio_url)
+        if audio_address.scheme != "https" or not audio_address.hostname:
+            st.error("This preset has no usable audio URL.")
+            return
+
+        response = requests.post(
+            f"{conference_url}.json",
+            data={"AnnounceUrl": audio_url, "AnnounceMethod": "GET"},
+            auth=auth,
+            timeout=8,
+        )
+        response.raise_for_status()
+    except requests.HTTPError as error:
+        st.error(f"Preset playback request failed (HTTP {error.response.status_code}).")
+    except requests.RequestException:
+        st.error("Could not confirm preset playback. Listen before trying again.")
+    except (ElementTree.ParseError, KeyError, TypeError, ValueError):
+        st.error("Could not read the preset or conference details.")
     else:
-        st.success("Sent audio to active call.")
+        st.success("Sent preset audio to the call.")
 
 
 def play_typed_text_on_active_call(text):
@@ -345,7 +386,7 @@ for i, phrase in enumerate(favorites):
     with fav_cols[i % 3]:
         if st.button(phrase, use_container_width=True, key=f"call_fav_{phrase}"):
             if st.session_state.in_call and phrase in favorite_laml_urls:
-                play_laml_on_active_call(favorite_laml_urls[phrase])
+                play_preset_in_conference(favorite_laml_urls[phrase])
             else:
                 speak_text(phrase)
 
