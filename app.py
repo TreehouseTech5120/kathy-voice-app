@@ -307,80 +307,141 @@ def clear_call_state():
 
 init_state()
 
-st.markdown("""
-    <style>
-    #MainMenu {visibility: hidden;}
-    footer {visibility: hidden;}
-    header {visibility: hidden;}
-
-    button {
-        height: 90px !important;
-        font-size: 22px !important;
-        border-radius: 15px !important;
+st.html("""
+<style>
+    #MainMenu, footer, header[data-testid="stHeader"] {
+        visibility: hidden;
     }
 
-    textarea {
-        font-size: 22px !important;
+    [data-testid="stMainBlockContainer"] {
+        padding-top: 1.25rem;
+        padding-bottom: 2rem;
     }
-    </style>
-""", unsafe_allow_html=True)
 
-st.title("Kathy Voice App")
+    h1.kathy-title {
+        font-size: 1.4rem;
+        line-height: 1.25;
+        margin: 0;
+        padding: 0;
+    }
 
-if not st.session_state.in_call:
-    st_autorefresh(interval=10000, key="call_check")
+    [data-testid="stButton"] button {
+        min-height: 3rem;
+    }
+
+    .st-key-message_composer textarea {
+        font-size: 1.375rem;
+        line-height: 1.4;
+    }
+
+    .st-key-message_composer button {
+        min-height: 3.25rem;
+        font-size: 1.125rem;
+    }
+
+    @media (max-width: 640px) {
+        [data-testid="stMainBlockContainer"] {
+            padding: 0.75rem 1rem 2rem;
+        }
+
+        .st-key-message_composer [data-testid="stHorizontalBlock"] {
+            flex-wrap: nowrap;
+        }
+
+        .st-key-message_composer [data-testid="stColumn"] {
+            min-width: 0;
+            width: auto !important;
+        }
+
+        .st-key-message_composer [data-testid="stColumn"]:first-child {
+            flex: 3 1 0 !important;
+        }
+
+        .st-key-message_composer [data-testid="stColumn"]:last-child {
+            flex: 1 1 0 !important;
+        }
+    }
+</style>
+""")
 
 check_for_active_webhook_call()
 
-st.subheader("Start a Call")
+if st.session_state.in_call:
+    st.caption(f"Call Mode Active · {st.session_state.current_contact or 'Unknown Caller'}")
+else:
+    st.html('<h1 class="kathy-title">Kathy Voice App</h1>')
+    st.caption("In-Person Mode")
 
-selected_contact = st.selectbox("Select Contact", [""] + list(contacts.keys()))
-manual_number = st.text_input("Or Enter Phone Number", placeholder="+12085551234")
+with st.container(key="message_composer"):
+    with st.form("typed_message", clear_on_submit=False, enter_to_submit=False, border=False):
+        text_key = f"typed_message_box_{st.session_state.text_box_counter}"
+        typed_message = st.text_area(
+            "Message to speak",
+            height=112,
+            key=text_key,
+            label_visibility="collapsed",
+            placeholder="Type your message here",
+        )
+        speak_col, clear_col = st.columns([3, 1], gap="small")
+        with speak_col:
+            speak_pressed = st.form_submit_button("Speak", type="primary", use_container_width=True)
+        with clear_col:
+            clear_pressed = st.form_submit_button("Clear", use_container_width=True)
 
-if st.button("📞 Start Call", use_container_width=True, disabled=st.session_state.call_start_in_progress):
-    if selected_contact:
-        phone_number_to_call = contacts[selected_contact]
-    elif manual_number:
-        phone_number_to_call = manual_number
-    else:
-        st.warning("Select a contact or enter a phone number.")
-        st.stop()
-
-    st.session_state.call_start_in_progress = True
-
-    call_sid = start_signalwire_call(phone_number_to_call)
-
-    if call_sid:
-        set_remote_call_state(call_sid, phone_number_to_call)
-        st.session_state.active_call_sid = call_sid
-        st.session_state.current_contact = phone_number_to_call
-        st.session_state.in_call = True
-        st.session_state.mode = "call"
-
-        # Start Kathy's listening leg only after the main call SID is known and saved.
-        start_kathy_listening_leg()
-
-        st.success("Outbound call connected.")
-        st.session_state.call_start_in_progress = False
+    if clear_pressed:
+        st.session_state.text_box_counter += 1
         st.rerun()
-    else:
-        st.session_state.call_start_in_progress = False
-        st.error("Call failed to start.")
+
+    if speak_pressed:
+        final_text = typed_message.strip()
+        if not final_text:
+            st.warning("Type a message first.")
+        elif st.session_state.in_call:
+            play_typed_text_on_active_call(final_text)
+        else:
+            speak_text(final_text)
 
 if st.session_state.in_call:
-    st.markdown(f"## 📞 On Call With: {st.session_state.current_contact or 'Unknown Caller'}")
     if st.button("End Call", use_container_width=True):
         clear_call_state()
         st.success("Call session ended.")
         st.rerun()
-
-st.markdown("---")
-
-if st.session_state.in_call:
-    st.success("Call Mode Active")
 else:
-    st.info("In-Person Mode")
+    with st.expander("Start a Call"):
+        selected_contact = st.selectbox("Select Contact", [""] + list(contacts.keys()))
+        manual_number = st.text_input("Or Enter Phone Number", placeholder="+12085551234")
 
+        if st.button("📞 Start Call", use_container_width=True, disabled=st.session_state.call_start_in_progress):
+            if selected_contact:
+                phone_number_to_call = contacts[selected_contact]
+            elif manual_number:
+                phone_number_to_call = manual_number
+            else:
+                st.warning("Select a contact or enter a phone number.")
+                st.stop()
+
+            st.session_state.call_start_in_progress = True
+
+            call_sid = start_signalwire_call(phone_number_to_call)
+
+            if call_sid:
+                set_remote_call_state(call_sid, phone_number_to_call)
+                st.session_state.active_call_sid = call_sid
+                st.session_state.current_contact = phone_number_to_call
+                st.session_state.in_call = True
+                st.session_state.mode = "call"
+
+                # Start Kathy's listening leg only after the main call SID is known and saved.
+                start_kathy_listening_leg()
+
+                st.success("Outbound call connected.")
+                st.session_state.call_start_in_progress = False
+                st.rerun()
+            else:
+                st.session_state.call_start_in_progress = False
+                st.error("Call failed to start.")
+
+st.subheader("Favorites")
 fav_cols = st.columns(3)
 for i, phrase in enumerate(favorites):
     with fav_cols[i % 3]:
@@ -404,26 +465,5 @@ for i, phrase in enumerate(phrases):
             else:
                 speak_text(phrase)
 
-st.markdown("---")
-st.subheader("Type Message")
-
-text_key = f"typed_message_box_{st.session_state.text_box_counter}"
-typed_message = st.text_area("Type here:", height=150, key=text_key)
-
-col_a, col_b = st.columns([3, 1])
-
-with col_a:
-    if st.button("Speak Typed Message", use_container_width=True):
-        final_text = typed_message.strip()
-        if final_text:
-            if st.session_state.in_call:
-                play_typed_text_on_active_call(final_text)
-            else:
-                speak_text(final_text)
-        else:
-            st.warning("Please type a message first.")
-
-with col_b:
-    if st.button("Clear Text", use_container_width=True):
-        st.session_state.text_box_counter += 1
-        st.rerun()
+if not st.session_state.in_call:
+    st_autorefresh(interval=10000, key="call_check")
